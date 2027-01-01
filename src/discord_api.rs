@@ -1,5 +1,6 @@
 use std::io::Read;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
@@ -31,11 +32,16 @@ impl DiscordClient {
             trimmed.to_string()
         };
 
-        let agent = ureq::AgentBuilder::new()
+        let mut builder = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(15))
             .timeout(Duration::from_secs(30))
-            .user_agent("DiscordToStoatCopier/0.1")
-            .build();
+            .user_agent("DiscordToStoatCopier/0.1");
+
+        if let Ok(tls) = ureq::native_tls::TlsConnector::new() {
+            builder = builder.tls_connector(Arc::new(tls));
+        }
+
+        let agent = builder.build();
 
         Self {
             agent,

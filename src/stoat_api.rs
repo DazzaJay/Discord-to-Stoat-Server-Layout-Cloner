@@ -1,5 +1,6 @@
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -30,11 +31,16 @@ impl StoatClient {
             normalized
         };
 
-        let agent = ureq::AgentBuilder::new()
+        let mut builder = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(15))
             .timeout(Duration::from_secs(30))
-            .user_agent("DiscordToStoatCopier/0.1")
-            .build();
+            .user_agent("DiscordToStoatCopier/0.1");
+
+        if let Ok(tls) = ureq::native_tls::TlsConnector::new() {
+            builder = builder.tls_connector(Arc::new(tls));
+        }
+
+        let agent = builder.build();
 
         Self {
             agent,
@@ -586,3 +592,34 @@ fn parse_retry_duration(raw: &str) -> Option<Duration> {
 fn truncate_name(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::discord_api::DiscordClient;
+
+    #[test]
+    #[ignore]
+    fn https_tls_handshake_works_for_stoat_and_discord() {
+        let cancel = AtomicBool::new(false);
+        let mut stoat = StoatClient::new("https://api.stoat.chat", "dummy", true);
+        let node = stoat
+            .fetch_node_info(&cancel, &|_| {}, &|_| {})
+            .expect("Stoat root GET / over HTTPS should succeed");
+        assert!(
+            node.ws_url.starts_with("wss://") || node.ws_url.starts_with("ws://"),
+            "unexpected ws_url: {}",
+            node.ws_url
+        );
+
+        let mut discord = DiscordClient::new("dummy", true);
+        let err = discord
+            .fetch_guilds(&cancel, &|_| {}, &|_| {})
+            .expect_err("Dummy Discord token should fail with HTTP 401");
+        assert!(
+            err.contains("Discord API error 401"),
+            "expected HTTP 401 from Discord over HTTPS, got: {err}"
+        );
+    }
+}
+
